@@ -902,7 +902,7 @@ calculator:()=>head("Peptide calculator","The calculator isn't available.")+body
 search:()=>head("Search","Find a product or page.")+body(`<input id="gs" type="search" aria-label="Search the site" placeholder="Search products and pages"><div class="list pl" id="gr" style="margin-top:16px"></div>`),
 pages:()=>head("Site map","Everything at Peptide Resource Center.")+body(`<div class="smap">${[...SITE.filter((x,i,a)=>a.findIndex(y=>y[0]===x[0])===i&&x[0]!=="calculator").map(x=>[x[0],x[1]]),["orders","My orders"],["cart","Cart"],["about","About"],["community","Community"]].map(x=>`<a href="#${x[0]}">${x[1]}</a>`).join('')}</div>`)});
 function find(s){s=s.trim().toLowerCase();$('#gr').innerHTML=(s?SITE.filter(x=>x[0]!=="calculator"&&x[1].toLowerCase().includes(s)).map(x=>link(x[0],x[1],"Page")).join('')+P.filter(p=>p.n.toLowerCase().includes(s)).map(p=>link("product-"+p.id,p.n,p.z+", "+money(p.p))).join(''):'')||(s?'<p>No match. Try another name.</p>':'')}
-const CARD={api:""}; /* set to your worker URL, e.g. https://prc-checkout.<you>.workers.dev; empty = demo card page */
+const CARD={api:"https://prc-checkout.prcpeptides.workers.dev"}; /* set to your worker URL, e.g. https://prc-checkout.<you>.workers.dev; empty = demo card page */
 let pay="card",orders=[],cur=null,form={},seq=1001;
 const FIELDS=[["name","Full name","text"],["email","Email","email"],["street","Street address","text"],["city","City","text"],["state","State","text"],["zip","ZIP code","text"]];
 const item=k=>k[0]==='g'?{n:"PRC eGift Card",z:"$"+k.slice(1),p:+k.slice(1)}:P[k];
