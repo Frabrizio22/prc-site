@@ -3,7 +3,7 @@
 // POST /order  Zelle order: records it and notifies you -> {order, total, calc}
 // GET  /check?order=PRC-... -> {status, paid}
 // POST /notify signed payment notice from Verified Processing
-// Secrets: VP_KEY, RESEND_KEY (email alerts), TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID (optional). KV binding: ORDERS. Variable: SITE_ORIGIN.
+// Secrets: VP_KEY, MAIL_URL + MAIL_TOKEN (email, see mail-script.gs), TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID (optional). KV binding: ORDERS. Variable: SITE_ORIGIN.
 const VP = "https://verifiedrx.supply/api/vp";
 const SHIP = 9.99, FREE_OVER = 150, ZELLE_OFF = 0.05;
 const PRICES = {"0":{"name":"R (GLP3), 20mg","price":67},"1":{"name":"T (GLP2), 30mg","price":48},"2":{"name":"KLOW, 80mg blend","price":70},"3":{"name":"BPC157 / TB500, 10mg / 10mg","price":55},"4":{"name":"GHK-Cu, 100mg","price":45},"5":{"name":"BPC 157, 10mg","price":45},"6":{"name":"MOTS-C, 10mg","price":47},"7":{"name":"Epithalon, 10mg","price":13.5},"8":{"name":"Epithalon, 50mg","price":66},"9":{"name":"SS-31, 10mg","price":37},"10":{"name":"Hospira Reconstitution Solution, 30ml, laboratory use","price":20},"11":{"name":"Adipotide, 5mg","price":32},"12":{"name":"AOD 9604, 5mg","price":20},"13":{"name":"ARA 290, 10mg","price":24},"14":{"name":"Cagrilintide, 5mg","price":25},"15":{"name":"Dermorphin, 5mg","price":22},"16":{"name":"DSIP, 5mg","price":31},"17":{"name":"GHRP 6, 5mg","price":21},"18":{"name":"5 Amino 1Q, 50mg","price":45},"19":{"name":"Cartalax, 20mg","price":42},"20":{"name":"CJC1295 No DAC, 5mg","price":42},"21":{"name":"CJC1295 / Ipamorelin No DAC, 10mg / 10mg","price":47},"22":{"name":"FOXO4 DRI, 10mg","price":67},"23":{"name":"GHK-Cu, 50mg","price":24},"24":{"name":"Glutathione, 1500mg","price":38},"25":{"name":"Humanin, 10mg","price":72},"26":{"name":"Ipamorelin, 5mg","price":18},"27":{"name":"KPV, 10mg","price":36},"28":{"name":"NAD, 1000mg","price":45},"29":{"name":"L-Carnitine, 600mg","price":26},"30":{"name":"Lipo C, LC120","price":25},"31":{"name":"Lipo C & Vitamin B, LC216","price":35},"32":{"name":"LL-37, 5mg","price":29},"33":{"name":"Melanotan 2, 10mg","price":20},"34":{"name":"MGF (Mechano Growth Factor), 2mg","price":40},"35":{"name":"Oxytocin, Size not listed","price":25},"36":{"name":"Oxytocin, 2mg","price":15},"37":{"name":"PE 22-28, 10mg","price":30},"38":{"name":"PT-141, 5mg","price":36},"39":{"name":"Dial Measure Reusable Pen, Accessory","price":20},"40":{"name":"S (GLP1), 10mg","price":35},"41":{"name":"Semax / Selank, 10mg / 10mg","price":57},"42":{"name":"Semax / Selank Blend, 10mg / 10mg","price":45},"43":{"name":"Semax, 5mg","price":31},"44":{"name":"Selank, 5mg","price":36},"45":{"name":"Selank, 10mg","price":48},"46":{"name":"Sermorelin, Size not listed","price":37},"47":{"name":"Sermorelin, 5mg","price":38},"48":{"name":"Sermorelin, 10mg","price":47},"49":{"name":"SNAP-8, 10mg","price":21},"50":{"name":"Sleep Blend, Blend","price":42},"51":{"name":"Super Amino Blend, Blend","price":42},"52":{"name":"TB500, 10mg","price":38},"53":{"name":"Thymalin, 10mg","price":37},"54":{"name":"Thymosin Alpha-1, 10mg","price":36},"55":{"name":"Tesamorelin, 10mg","price":52}};
@@ -31,12 +31,42 @@ function price(items, pay) {
   return { lines, calc: { sub, disc, ship, total: r2(after + ship) } };
 }
 
-async function mail(env, text) {
-  if (!env.RESEND_KEY) return;
-  try { await fetch("https://api.resend.com/emails", { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + env.RESEND_KEY }, body: JSON.stringify({ from: "PRC Orders <onboarding@resend.dev>", to: [env.NOTIFY_EMAIL || "prcpeptides@gmail.com"], subject: text.split("\n").slice(0, 2).join(" | "), text }) }); } catch (_) {}
+// Email goes out through a small Google Apps Script (see worker/mail-script.gs) so it sends from prcpeptides@gmail.com.
+async function sendMail(env, m) {
+  if (!env.MAIL_URL) return;
+  try { await fetch(env.MAIL_URL, { method: "POST", headers: { "content-type": "text/plain" }, body: JSON.stringify({ token: env.MAIL_TOKEN, ...m }) }); } catch (_) {}
 }
-async function tg(env, text) {
-  await mail(env, text);
+const ZELLE_TO = "619-587-1812";
+const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const usd = (n) => "$" + Number(n).toFixed(2);
+function customerEmail(o, kind) {
+  const first = esc((o.customer.name || "").split(" ")[0] || "there");
+  const rows = o.lines.map((l) => `<tr><td style="padding:6px 0">${esc(l.name)} &times; ${l.qty}</td><td align="right" style="padding:6px 0">${usd(l.price * l.qty)}</td></tr>`).join("");
+  const c = o.calc;
+  const tot = `<tr><td style="padding:3px 0;color:#555">Subtotal</td><td align="right">${usd(c.sub)}</td></tr>` +
+    (c.disc ? `<tr><td style="padding:3px 0;color:#555">Zelle discount (5%)</td><td align="right">&minus;${usd(c.disc)}</td></tr>` : "") +
+    `<tr><td style="padding:3px 0;color:#555">Shipping</td><td align="right">${c.ship ? usd(c.ship) : "Free"}</td></tr>` +
+    `<tr><td style="padding:8px 0;border-top:1px solid #ddd"><b>Total</b></td><td align="right" style="border-top:1px solid #ddd"><b>${usd(c.total)}</b></td></tr>`;
+  let head, intro, subject;
+  if (kind === "zelle") {
+    subject = "We got your order " + o.number;
+    head = "Order received";
+    intro = `<p>Thanks for your order. To finish, send your Zelle payment:</p><ol style="padding-left:20px;line-height:1.7"><li>Open your bank app and choose Zelle.</li><li>Send to <b>${ZELLE_TO}</b>. Check the name before you send.</li><li>Enter the exact total: <b>${usd(c.total)}</b>.</li><li>In the memo, enter only the order number: <b>${esc(o.number)}</b>. Please don't add product names or other notes.</li></ol><p>We'll email you again when your payment is confirmed. Zelle payments can't be canceled, so please send once.</p>`;
+  } else {
+    subject = "Payment received for order " + o.number;
+    head = "Payment received";
+    intro = `<p>Thanks, your card payment went through. We'll email you again when your order ships.</p>`;
+  }
+  const ad = o.customer;
+  const html = `<div style="font-family:Arial,Helvetica,sans-serif;max-width:560px;margin:auto;color:#1f2430;font-size:15px"><div style="background:#2f3f8f;color:#fff;padding:18px 22px;font-size:18px"><b>Peptide Resource Center</b></div><div style="padding:22px"><h2 style="margin:0 0 6px">${head}</h2><p style="margin:0 0 14px;color:#555">Order ${esc(o.number)}</p><p>Hi ${first},</p>${intro}<h3 style="margin:22px 0 6px">Order summary</h3><table width="100%" cellspacing="0" style="font-size:15px">${rows}${tot}</table><h3 style="margin:22px 0 6px">Shipping to</h3><p style="margin:0">${esc(ad.name)}<br>${esc(ad.street)}<br>${esc(ad.city)}, ${esc(ad.state)} ${esc(ad.zip)}</p><p style="margin-top:24px">Questions? Reply to this email.</p><p style="color:#777;font-size:12px">For research use only. Not for human or animal use.</p></div></div>`;
+  return { to: ad.email, subject, html, replyTo: "prcpeptides@gmail.com", name: "Peptide Resource Center" };
+}
+async function mail(env, text, order, kind) {
+  await sendMail(env, { to: env.NOTIFY_EMAIL || "prcpeptides@gmail.com", subject: text.split("\n").slice(0, 2).join(" | "), text, name: "PRC Orders" });
+  if (order && kind) await sendMail(env, customerEmail(order, kind));
+}
+async function tg(env, text, order, kind) {
+  await mail(env, text, order, kind);
   if (!env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_CHAT_ID) return;
   try { await fetch("https://api.telegram.org/bot" + env.TELEGRAM_BOT_TOKEN + "/sendMessage", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ chat_id: env.TELEGRAM_CHAT_ID, text }) }); } catch (_) {}
 }
@@ -61,7 +91,7 @@ async function markPaid(env, o, info) {
   if (o.status === "paid") return o;
   o.status = "paid"; o.paid_at = info.paid_at || new Date().toISOString();
   await env.ORDERS.put(o.number, JSON.stringify(o));
-  await tg(env, summary(o, "CARD PAYMENT RECEIVED. Pack and ship."));
+  await tg(env, summary(o, "CARD PAYMENT RECEIVED. Pack and ship."), o, "paid");
   return o;
 }
 
@@ -91,7 +121,7 @@ export default {
       let t; try { t = price(b.items, "zelle"); } catch (e) { return json({ error: e.message }, 400, origin); }
       const number = newNumber(); const o = { number, method: "zelle", calc: t.calc, lines: t.lines, customer: b.customer, status: "awaiting_zelle", created: Date.now() };
       await env.ORDERS.put(number, JSON.stringify(o));
-      await tg(env, summary(o, "NEW ZELLE ORDER. Waiting for payment. Look for the order number in the Zelle memo."));
+      await tg(env, summary(o, "NEW ZELLE ORDER. Waiting for payment. Look for the order number in the Zelle memo."), o, "zelle");
       return json({ order: number, total: t.calc.total, calc: t.calc }, 200, origin);
     }
 
