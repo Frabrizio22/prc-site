@@ -5,7 +5,7 @@
 // POST /notify signed payment notice from Verified Processing
 // Secrets: VP_KEY, MAIL_URL + MAIL_TOKEN (email, see mail-script.gs), TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID (optional). KV binding: ORDERS. Variable: SITE_ORIGIN.
 const VP = "https://verifiedrx.supply/api/vp";
-const SHIP = 9.99, FREE_OVER = 150, ZELLE_OFF = 0.05;
+const SHIP = 9.99, FREE_OVER = 150, ZELLE_OFF = 0.10;
 // Discount and affiliate codes. pct = percent off the product subtotal (gift cards excluded).
 // aff = affiliate name for your order alerts. To add or change a code, edit this list and redeploy.
 // Example: "SARAH10": { pct: 10, aff: "Sarah" },
@@ -56,7 +56,7 @@ function customerEmail(o, kind) {
   const c = o.calc;
   const tot = `<tr><td style="padding:3px 0;color:#555">Subtotal</td><td align="right">${usd(c.sub)}</td></tr>` +
     (c.cdisc ? `<tr><td style="padding:3px 0;color:#555">Code ${esc(c.ccode)}</td><td align="right">&minus;${usd(c.cdisc)}</td></tr>` : "") +
-    (c.disc ? `<tr><td style="padding:3px 0;color:#555">Zelle discount (5%)</td><td align="right">&minus;${usd(c.disc)}</td></tr>` : "") +
+    (c.disc ? `<tr><td style="padding:3px 0;color:#555">Zelle discount (10%)</td><td align="right">&minus;${usd(c.disc)}</td></tr>` : "") +
     `<tr><td style="padding:3px 0;color:#555">Shipping</td><td align="right">${c.ship ? usd(c.ship) : "Free"}</td></tr>` +
     `<tr><td style="padding:8px 0;border-top:1px solid #ddd"><b>Total</b></td><td align="right" style="border-top:1px solid #ddd"><b>${usd(c.total)}</b></td></tr>`;
   let head, intro, subject;
@@ -95,7 +95,7 @@ td{padding:7px 4px;border-bottom:1px solid #e3e3e3} th.r{text-align:right} .ck{w
 <div class="top"><div><h1>Peptide Resource Center</h1><div>prcpeptides.com</div></div><div class="r"><b>Packing slip</b><br>Order ${esc(o.number)}<br>${esc(date)}</div></div>
 <div class="cols"><div><div class="lab">SHIP TO</div>${esc(a.name)}<br>${esc(a.street)}<br>${esc(a.city)}, ${esc(a.state)} ${esc(a.zip)}</div><div><div class="lab">CONTACT</div>${esc(a.email)}<div class="lab" style="margin-top:8px">PAYMENT</div>${paid}</div></div>
 <table><tr><th></th><th>Item</th><th class="r">Qty</th><th class="r">Price</th><th class="r">Total</th></tr>${rows}</table>
-<table class="tot" style="width:260px;margin-left:auto"><tr><td>Subtotal</td><td class="r">${usd(c.sub)}</td></tr>${c.cdisc ? `<tr><td>Code ${esc(c.ccode)}</td><td class="r">&minus;${usd(c.cdisc)}</td></tr>` : ""}${c.disc ? `<tr><td>Zelle discount (5%)</td><td class="r">&minus;${usd(c.disc)}</td></tr>` : ""}<tr><td>Shipping</td><td class="r">${c.ship ? usd(c.ship) : "Free"}</td></tr><tr><td><b>Total</b></td><td class="r"><b>${usd(c.total)}</b></td></tr></table>
+<table class="tot" style="width:260px;margin-left:auto"><tr><td>Subtotal</td><td class="r">${usd(c.sub)}</td></tr>${c.cdisc ? `<tr><td>Code ${esc(c.ccode)}</td><td class="r">&minus;${usd(c.cdisc)}</td></tr>` : ""}${c.disc ? `<tr><td>Zelle discount (10%)</td><td class="r">&minus;${usd(c.disc)}</td></tr>` : ""}<tr><td>Shipping</td><td class="r">${c.ship ? usd(c.ship) : "Free"}</td></tr><tr><td><b>Total</b></td><td class="r"><b>${usd(c.total)}</b></td></tr></table>
 <p class="fin">Thank you for your order. Questions? Email prcpeptides@gmail.com and include your order number.<br>For research use only. Not for human or animal use.</p>`;
 }
 async function tg(env, text, order, kind) {
