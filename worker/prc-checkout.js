@@ -1,0 +1,81 @@
+// PRC checkout worker (Cloudflare Workers). Keeps the Verified Processing API key on the server.
+// Routes: POST /start  -> creates the order and a hosted card page, returns {url, order}
+//         GET  /check?order=PRC-... -> returns {status, paid}
+//         POST /notify -> signed payment notification from Verified Processing
+// Secrets: VP_KEY (vp_live_...). KV binding: ORDERS. Variables: SITE_ORIGIN (e.g. https://prcpeptides.com)
+const VP = "https://verifiedrx.supply/api/vp";
+const PRICES = {"0":{"name":"R (GLP3), 20mg","price":67},"1":{"name":"T (GLP2), 30mg","price":48},"2":{"name":"KLOW, 80mg blend","price":70},"3":{"name":"BPC157 / TB500, 10mg / 10mg","price":55},"4":{"name":"GHK-Cu, 100mg","price":45},"5":{"name":"BPC 157, 10mg","price":45},"6":{"name":"MOTS-C, 10mg","price":47},"7":{"name":"Epithalon, 10mg","price":13.5},"8":{"name":"Epithalon, 50mg","price":66},"9":{"name":"SS-31, 10mg","price":37},"10":{"name":"Hospira Reconstitution Solution, 30ml, laboratory use","price":20},"11":{"name":"Adipotide, 5mg","price":32},"12":{"name":"AOD 9604, 5mg","price":20},"13":{"name":"ARA 290, 10mg","price":24},"14":{"name":"Cagrilintide, 5mg","price":25},"15":{"name":"Dermorphin, 5mg","price":22},"16":{"name":"DSIP, 5mg","price":31},"17":{"name":"GHRP 6, 5mg","price":21},"18":{"name":"5 Amino 1Q, 50mg","price":45},"19":{"name":"Cartalax, 20mg","price":42},"20":{"name":"CJC1295 No DAC, 5mg","price":42},"21":{"name":"CJC1295 / Ipamorelin No DAC, 10mg / 10mg","price":47},"22":{"name":"FOXO4 DRI, 10mg","price":67},"23":{"name":"GHK-Cu, 50mg","price":24},"24":{"name":"Glutathione, 1500mg","price":38},"25":{"name":"Humanin, 10mg","price":72},"26":{"name":"Ipamorelin, 5mg","price":18},"27":{"name":"KPV, 10mg","price":36},"28":{"name":"NAD, 1000mg","price":45},"29":{"name":"L-Carnitine, 600mg","price":26},"30":{"name":"Lipo C, LC120","price":25},"31":{"name":"Lipo C & Vitamin B, LC216","price":35},"32":{"name":"LL-37, 5mg","price":29},"33":{"name":"Melanotan 2, 10mg","price":20},"34":{"name":"MGF (Mechano Growth Factor), 2mg","price":40},"35":{"name":"Oxytocin, Size not listed","price":25},"36":{"name":"Oxytocin, 2mg","price":15},"37":{"name":"PE 22-28, 10mg","price":30},"38":{"name":"PT-141, 5mg","price":36},"39":{"name":"Dial Measure Reusable Pen, Accessory","price":20},"40":{"name":"S (GLP1), 10mg","price":35},"41":{"name":"Semax / Selank, 10mg / 10mg","price":57},"42":{"name":"Semax / Selank Blend, 10mg / 10mg","price":45},"43":{"name":"Semax, 5mg","price":31},"44":{"name":"Selank, 5mg","price":36},"45":{"name":"Selank, 10mg","price":48},"46":{"name":"Sermorelin, Size not listed","price":37},"47":{"name":"Sermorelin, 5mg","price":38},"48":{"name":"Sermorelin, 10mg","price":47},"49":{"name":"SNAP-8, 10mg","price":21},"50":{"name":"Sleep Blend, Blend","price":42},"51":{"name":"Super Amino Blend, Blend","price":42},"52":{"name":"TB500, 10mg","price":38},"53":{"name":"Thymalin, 10mg","price":37},"54":{"name":"Thymosin Alpha-1, 10mg","price":36},"55":{"name":"Tesamorelin, 10mg","price":52}};
+
+const json = (o, s = 200, origin = "*") => new Response(JSON.stringify(o), { status: s, headers: { "content-type": "application/json", "access-control-allow-origin": origin, "access-control-allow-headers": "content-type", "access-control-allow-methods": "GET,POST,OPTIONS" } });
+const vp = (body) => fetch(VP, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then(r => r.json().then(j => ({ ok: r.ok, status: r.status, j })));
+
+function total(items) {
+  let sum = 0; const lines = [];
+  for (const [k, qRaw] of Object.entries(items || {})) {
+    const q = Math.floor(Number(qRaw));
+    if (!(q >= 1 && q <= 99)) throw new Error("bad quantity");
+    let price, name;
+    if (k[0] === "g") { price = Number(k.slice(1)); name = "PRC eGift Card"; if (!Number.isInteger(price) || price < 10 || price > 500) throw new Error("bad gift card"); }
+    else if (PRICES[k]) { price = PRICES[k].price; name = PRICES[k].name; }
+    else throw new Error("unknown item");
+    sum += price * q; lines.push({ id: k, name, qty: q, price });
+  }
+  if (!lines.length) throw new Error("empty cart");
+  return { sum: Math.round(sum * 100) / 100, lines };
+}
+
+async function hmacHex(key, msg) {
+  const k = await crypto.subtle.importKey("raw", new TextEncoder().encode(key), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const s = await crypto.subtle.sign("HMAC", k, new TextEncoder().encode(msg));
+  return [...new Uint8Array(s)].map(b => b.toString(16).padStart(2, "0")).join("");
+}
+const safeEq = (a, b) => a.length === b.length && [...a].reduce((x, c, i) => x | (c.charCodeAt(0) ^ b.charCodeAt(i)), 0) === 0;
+
+export default {
+  async fetch(req, env) {
+    const url = new URL(req.url); const origin = env.SITE_ORIGIN || "*";
+    if (req.method === "OPTIONS") return json({}, 204, origin);
+
+    if (url.pathname === "/start" && req.method === "POST") {
+      let b; try { b = await req.json(); } catch { return json({ error: "Bad request" }, 400, origin); }
+      const c = b.customer || {};
+      if (!/^\S+@\S+\.\S+$/.test(c.email || "") || !c.name || !c.street || !c.city || !c.state || !c.zip) return json({ error: "Missing contact or shipping details" }, 400, origin);
+      let t; try { t = total(b.items); } catch (e) { return json({ error: e.message }, 400, origin); }
+      const number = "PRC-" + Date.now().toString(36).toUpperCase() + Math.floor(Math.random() * 36 ** 2).toString(36).toUpperCase();
+      const r = await vp({ op: "plugin_start", key: env.VP_KEY, order: {
+        number, amount: t.sum.toFixed(2), currency: "USD", email: c.email, name: c.name,
+        address: { line1: c.street, city: c.city, state: c.state, postal_code: c.zip, country: "US" },
+        description: ("Order " + number + " Peptide Resource Center").slice(0, 160),
+        return_url: (env.SITE_ORIGIN || "") + "/#confirm", notify_url: new URL("/notify", req.url).toString() } });
+      if (!r.ok || !r.j.url) return json({ error: r.j.error || "Card payments are unavailable right now. Please pay with Zelle." }, 502, origin);
+      await env.ORDERS.put(number, JSON.stringify({ number, payment: r.j.payment, total: t.sum, lines: t.lines, customer: c, status: "pending", created: Date.now() }));
+      return json({ url: r.j.url, order: number, total: t.sum }, 200, origin);
+    }
+
+    if (url.pathname === "/check" && req.method === "GET") {
+      const number = url.searchParams.get("order") || ""; const raw = await env.ORDERS.get(number);
+      if (!raw) return json({ error: "Order not found" }, 404, origin);
+      const o = JSON.parse(raw);
+      if (o.status !== "paid") {
+        const r = await vp({ op: "plugin_check", key: env.VP_KEY, payment: o.payment });
+        if (r.ok && r.j.paid) { o.status = "paid"; o.paid_at = r.j.paid_at; await env.ORDERS.put(number, JSON.stringify(o)); }
+        else if (r.ok && r.j.status) o.status = r.j.status;
+      }
+      return json({ order: number, status: o.status, paid: o.status === "paid" }, 200, origin);
+    }
+
+    if (url.pathname === "/notify" && req.method === "POST") {
+      let b; try { b = await req.json(); } catch { return new Response("bad", { status: 400 }); }
+      const sig = await hmacHex(env.VP_KEY, [b.order, b.payment, b.amount, b.status, b.ts].join("|"));
+      if (!safeEq(sig, String(b.sig || "")) || Math.abs(Date.now() / 1000 - Number(b.ts)) > 86400) return new Response("bad signature", { status: 400 });
+      // The notification is only a nudge: confirm with plugin_check before marking paid.
+      const raw = await env.ORDERS.get(b.order);
+      if (raw) {
+        const o = JSON.parse(raw); const r = await vp({ op: "plugin_check", key: env.VP_KEY, payment: o.payment });
+        if (r.ok && r.j.paid && Math.abs(Number(r.j.amount) - o.total) < 0.005) { o.status = "paid"; o.paid_at = r.j.paid_at; await env.ORDERS.put(o.number, JSON.stringify(o)); }
+      }
+      return new Response("ok");
+    }
+    return new Response("Not found", { status: 404 });
+  }
+};
