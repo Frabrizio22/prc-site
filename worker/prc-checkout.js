@@ -12,13 +12,14 @@ const json = (o, s = 200, origin = "*") => new Response(JSON.stringify(o), { sta
 const vp = (body) => fetch(VP, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then(r => r.json().then(j => ({ ok: r.ok, status: r.status, j })));
 const r2 = (n) => Math.round(n * 100) / 100;
 
-function price(items, pay) {
+function price(items, pay, test) {
   let sub = 0; const lines = [];
   for (const [k, qRaw] of Object.entries(items || {})) {
     const q = Math.floor(Number(qRaw));
     if (!(q >= 1 && q <= 99)) throw new Error("bad quantity");
     let p, name;
     if (k[0] === "g") { p = Number(k.slice(1)); name = "PRC eGift Card"; if (!Number.isInteger(p) || p < 10 || p > 500) throw new Error("bad gift card"); }
+    else if (k === "test" && test) { p = 1; name = "Test item"; }
     else if (PRICES[k]) { p = PRICES[k].price; name = PRICES[k].name; }
     else throw new Error("unknown item");
     sub += p * q; lines.push({ id: k, name, qty: q, price: p });
@@ -27,7 +28,7 @@ function price(items, pay) {
   sub = r2(sub);
   const disc = pay === "zelle" ? r2(sub * ZELLE_OFF) : 0;
   const after = r2(sub - disc);
-  const ship = after > FREE_OVER ? 0 : SHIP;
+  const ship = (test && items.test) || after > FREE_OVER ? 0 : SHIP;
   return { lines, calc: { sub, disc, ship, total: r2(after + ship) } };
 }
 
@@ -125,7 +126,8 @@ export default {
     if (url.pathname === "/start" && req.method === "POST") {
       let b; try { b = await req.json(); } catch { return json({ error: "Bad request" }, 400, origin); }
       if (!validCustomer(b.customer)) return json({ error: "Missing contact or shipping details" }, 400, origin);
-      let t; try { t = price(b.items, "card"); } catch (e) { return json({ error: e.message }, 400, origin); }
+      const isTest = !!(env.MAIL_TOKEN && b.testKey && safeEq(String(b.testKey), String(env.MAIL_TOKEN)));
+      let t; try { t = price(b.items, "card", isTest); } catch (e) { return json({ error: e.message }, 400, origin); }
       const number = newNumber(), c = b.customer;
       const r = await vp({ op: "plugin_start", key: env.VP_KEY, order: {
         number, amount: t.calc.total.toFixed(2), currency: "USD", email: c.email, name: c.name,
