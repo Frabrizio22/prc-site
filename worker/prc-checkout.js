@@ -3,7 +3,7 @@
 // POST /order  Zelle order: records it and notifies you -> {order, total, calc}
 // GET  /check?order=PRC-... -> {status, paid}
 // POST /notify signed payment notice from Verified Processing
-// Secrets: VP_KEY, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID. KV binding: ORDERS. Variable: SITE_ORIGIN.
+// Secrets: VP_KEY, RESEND_KEY (email alerts), TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID (optional). KV binding: ORDERS. Variable: SITE_ORIGIN.
 const VP = "https://verifiedrx.supply/api/vp";
 const SHIP = 9.99, FREE_OVER = 150, ZELLE_OFF = 0.05;
 const PRICES = {"0":{"name":"R (GLP3), 20mg","price":67},"1":{"name":"T (GLP2), 30mg","price":48},"2":{"name":"KLOW, 80mg blend","price":70},"3":{"name":"BPC157 / TB500, 10mg / 10mg","price":55},"4":{"name":"GHK-Cu, 100mg","price":45},"5":{"name":"BPC 157, 10mg","price":45},"6":{"name":"MOTS-C, 10mg","price":47},"7":{"name":"Epithalon, 10mg","price":13.5},"8":{"name":"Epithalon, 50mg","price":66},"9":{"name":"SS-31, 10mg","price":37},"10":{"name":"Hospira Reconstitution Solution, 30ml, laboratory use","price":20},"11":{"name":"Adipotide, 5mg","price":32},"12":{"name":"AOD 9604, 5mg","price":20},"13":{"name":"ARA 290, 10mg","price":24},"14":{"name":"Cagrilintide, 5mg","price":25},"15":{"name":"Dermorphin, 5mg","price":22},"16":{"name":"DSIP, 5mg","price":31},"17":{"name":"GHRP 6, 5mg","price":21},"18":{"name":"5 Amino 1Q, 50mg","price":45},"19":{"name":"Cartalax, 20mg","price":42},"20":{"name":"CJC1295 No DAC, 5mg","price":42},"21":{"name":"CJC1295 / Ipamorelin No DAC, 10mg / 10mg","price":47},"22":{"name":"FOXO4 DRI, 10mg","price":67},"23":{"name":"GHK-Cu, 50mg","price":24},"24":{"name":"Glutathione, 1500mg","price":38},"25":{"name":"Humanin, 10mg","price":72},"26":{"name":"Ipamorelin, 5mg","price":18},"27":{"name":"KPV, 10mg","price":36},"28":{"name":"NAD, 1000mg","price":45},"29":{"name":"L-Carnitine, 600mg","price":26},"30":{"name":"Lipo C, LC120","price":25},"31":{"name":"Lipo C & Vitamin B, LC216","price":35},"32":{"name":"LL-37, 5mg","price":29},"33":{"name":"Melanotan 2, 10mg","price":20},"34":{"name":"MGF (Mechano Growth Factor), 2mg","price":40},"35":{"name":"Oxytocin, Size not listed","price":25},"36":{"name":"Oxytocin, 2mg","price":15},"37":{"name":"PE 22-28, 10mg","price":30},"38":{"name":"PT-141, 5mg","price":36},"39":{"name":"Dial Measure Reusable Pen, Accessory","price":20},"40":{"name":"S (GLP1), 10mg","price":35},"41":{"name":"Semax / Selank, 10mg / 10mg","price":57},"42":{"name":"Semax / Selank Blend, 10mg / 10mg","price":45},"43":{"name":"Semax, 5mg","price":31},"44":{"name":"Selank, 5mg","price":36},"45":{"name":"Selank, 10mg","price":48},"46":{"name":"Sermorelin, Size not listed","price":37},"47":{"name":"Sermorelin, 5mg","price":38},"48":{"name":"Sermorelin, 10mg","price":47},"49":{"name":"SNAP-8, 10mg","price":21},"50":{"name":"Sleep Blend, Blend","price":42},"51":{"name":"Super Amino Blend, Blend","price":42},"52":{"name":"TB500, 10mg","price":38},"53":{"name":"Thymalin, 10mg","price":37},"54":{"name":"Thymosin Alpha-1, 10mg","price":36},"55":{"name":"Tesamorelin, 10mg","price":52}};
@@ -31,7 +31,12 @@ function price(items, pay) {
   return { lines, calc: { sub, disc, ship, total: r2(after + ship) } };
 }
 
+async function mail(env, text) {
+  if (!env.RESEND_KEY) return;
+  try { await fetch("https://api.resend.com/emails", { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + env.RESEND_KEY }, body: JSON.stringify({ from: "PRC Orders <onboarding@resend.dev>", to: [env.NOTIFY_EMAIL || "prcpeptides@gmail.com"], subject: text.split("\n").slice(0, 2).join(" | "), text }) }); } catch (_) {}
+}
 async function tg(env, text) {
+  await mail(env, text);
   if (!env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_CHAT_ID) return;
   try { await fetch("https://api.telegram.org/bot" + env.TELEGRAM_BOT_TOKEN + "/sendMessage", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ chat_id: env.TELEGRAM_CHAT_ID, text }) }); } catch (_) {}
 }
