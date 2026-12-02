@@ -68,7 +68,7 @@ async function markPaid(env, o, info) {
 export default {
   async fetch(req, env) {
     const url = new URL(req.url); const origin = env.SITE_ORIGIN || "*";
-    if (req.method === "OPTIONS") return json({}, 204, origin);
+    if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: { "access-control-allow-origin": origin, "access-control-allow-headers": "content-type", "access-control-allow-methods": "GET,POST,OPTIONS", "access-control-max-age": "86400" } });
 
     if (url.pathname === "/start" && req.method === "POST") {
       let b; try { b = await req.json(); } catch { return json({ error: "Bad request" }, 400, origin); }
