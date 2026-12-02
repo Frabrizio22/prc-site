@@ -37,6 +37,7 @@ async function sendMail(env, m) {
   try { await fetch(env.MAIL_URL, { method: "POST", headers: { "content-type": "text/plain" }, body: JSON.stringify({ token: env.MAIL_TOKEN, ...m }) }); } catch (_) {}
 }
 const ZELLE_TO = "619-587-1812";
+let BASE = "";
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const usd = (n) => "$" + Number(n).toFixed(2);
 function customerEmail(o, kind) {
@@ -62,8 +63,29 @@ function customerEmail(o, kind) {
   return { to: ad.email, subject, html, replyTo: "prcpeptides@gmail.com", name: "Peptide Resource Center" };
 }
 async function mail(env, text, order, kind) {
-  await sendMail(env, { to: env.NOTIFY_EMAIL || "prcpeptides@gmail.com", subject: text.split("\n").slice(0, 2).join(" | "), text, name: "PRC Orders" });
+  const num = (text.match(/PRC-[A-Z0-9]+/) || [""])[0];
+  const link = num && env.MAIL_TOKEN ? "\n\nPrint packing slip:\n" + BASE + "/slip?order=" + num + "&k=" + env.MAIL_TOKEN : "";
+  await sendMail(env, { to: env.NOTIFY_EMAIL || "prcpeptides@gmail.com", subject: text.split("\n").slice(0, 2).join(" | "), text: text + link, name: "PRC Orders" });
   if (order && kind) await sendMail(env, customerEmail(order, kind));
+}
+function slipHtml(o) {
+  const c = o.calc, a = o.customer;
+  const date = new Date(o.created || Date.now()).toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric", timeZone: "America/Los_Angeles" });
+  const rows = o.lines.map((l) => `<tr><td class="ck"></td><td>${esc(l.name)}</td><td class="r">${l.qty}</td><td class="r">${usd(l.price)}</td><td class="r">${usd(l.price * l.qty)}</td></tr>`).join("");
+  const paid = o.status === "paid" ? "Paid by card" : o.method === "zelle" ? "Paid by Zelle" : "Payment pending";
+  return `<!doctype html><meta charset="utf-8"><meta name="robots" content="noindex"><title>Packing slip ${esc(o.number)}</title><style>
+body{font:14px/1.5 Arial,Helvetica,sans-serif;color:#1f2430;margin:0;padding:32px;max-width:720px}
+h1{margin:0;font-size:22px;color:#2f3f8f} .top{display:flex;justify-content:space-between;border-bottom:3px solid #2f3f8f;padding-bottom:12px;margin-bottom:18px}
+.r{text-align:right} table{width:100%;border-collapse:collapse;margin:14px 0} th{text-align:left;border-bottom:1px solid #999;padding:6px 4px;font-size:12px}
+td{padding:7px 4px;border-bottom:1px solid #e3e3e3} th.r{text-align:right} .ck{width:22px}.ck:before{content:"";display:inline-block;width:13px;height:13px;border:1.5px solid #555}
+.cols{display:flex;gap:40px;margin:10px 0 6px}.cols div{flex:1} .lab{font-size:11px;color:#777;margin-bottom:2px}
+.tot td{border:0;padding:3px 4px}.fin{font-size:12px;color:#666;margin-top:26px} .btn{margin-bottom:20px}@media print{.btn{display:none}body{padding:0}}
+</style><div class="btn"><button onclick="print()" style="font-size:15px;padding:8px 16px">Print</button></div>
+<div class="top"><div><h1>Peptide Resource Center</h1><div>prcpeptides.com</div></div><div class="r"><b>Packing slip</b><br>Order ${esc(o.number)}<br>${esc(date)}</div></div>
+<div class="cols"><div><div class="lab">SHIP TO</div>${esc(a.name)}<br>${esc(a.street)}<br>${esc(a.city)}, ${esc(a.state)} ${esc(a.zip)}</div><div><div class="lab">CONTACT</div>${esc(a.email)}<div class="lab" style="margin-top:8px">PAYMENT</div>${paid}</div></div>
+<table><tr><th></th><th>Item</th><th class="r">Qty</th><th class="r">Price</th><th class="r">Total</th></tr>${rows}</table>
+<table class="tot" style="width:260px;margin-left:auto"><tr><td>Subtotal</td><td class="r">${usd(c.sub)}</td></tr>${c.disc ? `<tr><td>Zelle discount (5%)</td><td class="r">&minus;${usd(c.disc)}</td></tr>` : ""}<tr><td>Shipping</td><td class="r">${c.ship ? usd(c.ship) : "Free"}</td></tr><tr><td><b>Total</b></td><td class="r"><b>${usd(c.total)}</b></td></tr></table>
+<p class="fin">Thank you for your order. Questions? Email prcpeptides@gmail.com and include your order number.<br>For research use only. Not for human or animal use.</p>`;
 }
 async function tg(env, text, order, kind) {
   await mail(env, text, order, kind);
@@ -97,7 +119,7 @@ async function markPaid(env, o, info) {
 
 export default {
   async fetch(req, env) {
-    const url = new URL(req.url); const origin = env.SITE_ORIGIN || "*";
+    const url = new URL(req.url); BASE = url.origin; const origin = env.SITE_ORIGIN || "*";
     if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: { "access-control-allow-origin": origin, "access-control-allow-headers": "content-type", "access-control-allow-methods": "GET,POST,OPTIONS", "access-control-max-age": "86400" } });
 
     if (url.pathname === "/start" && req.method === "POST") {
@@ -123,6 +145,14 @@ export default {
       await env.ORDERS.put(number, JSON.stringify(o));
       await tg(env, summary(o, "NEW ZELLE ORDER. Waiting for payment. Look for the order number in the Zelle memo."), o, "zelle");
       return json({ order: number, total: t.calc.total, calc: t.calc }, 200, origin);
+    }
+
+
+    if (url.pathname === "/slip" && req.method === "GET") {
+      if (!env.MAIL_TOKEN || !safeEq(String(url.searchParams.get("k") || ""), String(env.MAIL_TOKEN))) return new Response("Not found", { status: 404 });
+      const raw = await env.ORDERS.get(url.searchParams.get("order") || "");
+      if (!raw) return new Response("Order not found", { status: 404 });
+      return new Response(slipHtml(JSON.parse(raw)), { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-robots-tag": "noindex" } });
     }
 
     if (url.pathname === "/check" && req.method === "GET") {
